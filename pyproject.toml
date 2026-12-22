@@ -16,7 +16,7 @@
 
 [tool.poetry]
 name = "apache-skywalking"
-version = "1.2.0"
+version = "1.4.0"
 description = "The Python Agent for Apache SkyWalking, which provides the native tracing/metrics/logging/profiling abilities for Python projects."
 license = "Apache-2.0"
 authors = ["Apache Software Foundation <dev@skywalking.apache.org>"]
@@ -56,7 +56,8 @@ classifiers = [
 packages = [{ include = "skywalking" }, { include = "sw_python" }]
 
 # poetry will ignore generated files as .gitignore, but we need them in package
-include = ['skywalking/protocol/**/*']
+# the formats must be explicit, poetry-core 2 includes them only in the sdist by default
+include = [{ path = 'skywalking/protocol/**/*', format = ['sdist', 'wheel'] }]
 exclude = ['tests']
 
 [tool.poetry.build]
