@@ -27,8 +27,8 @@ app = FastAPI()
 @app.post('/users')
 async def application():
     try:
-        await async_client.post('http://provider:9091/users', timeout=10.0)
-        res = client.post('http://provider:9091/users', timeout=10.0)
+        await async_client.post('http://user:p%40ss@provider:9091/users', timeout=10.0)
+        res = client.post('http://user:p%40ss@provider:9091/users', timeout=10.0)
 
         return res.json()
     except Exception:  # noqa
