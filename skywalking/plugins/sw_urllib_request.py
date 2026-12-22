@@ -35,6 +35,7 @@ def install():
     import socket
     from urllib.request import OpenerDirector
     from urllib.error import HTTPError
+    from skywalking.utils.filter import sw_strip_userinfo, sw_urlparse
 
     _open = OpenerDirector.open
 
@@ -43,10 +44,15 @@ def install():
             fullurl = Request(fullurl, data)
 
         url = fullurl.selector.split('?')[0] if fullurl.selector else '/'
+        peer = fullurl.host
+        if sw_strip_userinfo(fullurl.full_url) != fullurl.full_url:
+            # host and selector are derived from the url, so they carry its userinfo as well
+            url_param = sw_urlparse(fullurl.full_url)
+            url, peer = url_param.path or '/', url_param.netloc
         method = getattr(fullurl, 'method', None) or ('GET' if data is None else 'POST')
 
         span = NoopSpan(NoopContext()) if config.ignore_http_method_check(method) \
-            else get_context().new_exit_span(op=url, peer=fullurl.host, component=Component.General)
+            else get_context().new_exit_span(op=url, peer=peer, component=Component.General)
 
         with span:
             carrier = span.inject()
@@ -64,7 +70,7 @@ def install():
                 raise
             finally:  # we do this here because it may change in _open()
                 span.tag(TagHttpMethod(method))
-                span.tag(TagHttpURL(fullurl.full_url))
+                span.tag(TagHttpURL(sw_strip_userinfo(fullurl.full_url)))
 
                 if code is not None:
                     span.tag(TagHttpStatusCode(code))

@@ -18,6 +18,7 @@ from skywalking import Layer, Component
 from skywalking.trace.carrier import Carrier
 from skywalking.trace.context import get_context
 from skywalking.trace.tags import TagMqTopic, TagMqBroker
+from skywalking.utils.filter import sw_strip_userinfo
 
 link_vector = ['https://github.com/apache/pulsar-client-python']
 support_matrix = {
@@ -48,7 +49,7 @@ def install():
 
     def _sw_init(self, service_url, *args, **kwargs):
         __init(self, service_url, *args, **kwargs)
-        set_peer(service_url)
+        set_peer(sw_strip_userinfo(service_url))
 
     def _sw_send_func(_send):
         def _sw_send(this, content,

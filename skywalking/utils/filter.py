@@ -22,23 +22,45 @@ from urllib.parse import urlparse
 from skywalking import config
 
 
+def sw_strip_userinfo(url: str) -> str:
+    # Removes `user:password@` from a url and keeps the rest untouched, never raises on an illegal url
+    scheme = re.match(r'\s*([\w+.-]+:)?//', url)
+    if not scheme:
+        return url
+
+    rest = url[scheme.end():]
+    authority = re.split(r'[/?#]', rest, maxsplit=1)[0]
+    userinfo, at, host = authority.rpartition('@')
+    if not re.fullmatch(r'(\[.*\]|[^:]*)(:\d*)?', host):
+        # not a host[:port], an unescaped `/`, `?` or `#` in the password may have cut the authority short.
+        # No client can request such a url, so drop everything up to the last `@` rather than report a part of it
+        userinfo, at, _ = rest.rpartition('@')
+
+    return f'{scheme.group()}{rest[len(userinfo) + len(at):]}'
+
+
 def sw_urlparse(url):
     # Removes basic auth credentials from netloc
-    url_param = urlparse(url)
-    safe_netloc = url_param.netloc
     try:
+        url_param = urlparse(url)
         safe_netloc = f"{url_param.hostname}{f':{str(url_param.port)}' if url_param.port else ''}"
-    except ValueError:  # illegal url, skip
+        return url_param._replace(netloc=safe_netloc)
+    except ValueError:  # illegal url, e.g. the port is not a number
         pass
 
-    return url_param._replace(netloc=safe_netloc)
+    # clients are more tolerant than urlparse, so never fail their request because of a url we can't parse
+    try:
+        return urlparse(sw_strip_userinfo(url))
+    except ValueError:
+        return urlparse('')
 
 
 def sw_filter(target: str):
     # Remove user:pw from any valid full urls
     # this filter is disabled by default due to perf impact
     if config.agent_log_reporter_safe_mode:
-        return re.sub(r'://(.*?)@', r'://', target)
+        # the second part covers unescaped `@` in the userinfo, the last one before the host ends it
+        return re.sub(r'://(.*?)@([^\s/?#@]*@)*', r'://', target)
     return target
 
 

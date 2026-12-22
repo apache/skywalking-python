@@ -15,10 +15,13 @@
 # limitations under the License.
 #
 
+import re
+
 from skywalking import Layer, Component, config
 from skywalking.trace.carrier import Carrier
 from skywalking.trace.context import get_context
 from skywalking.trace.tags import TagMqBroker, TagCeleryParameters
+from skywalking.utils.filter import sw_strip_userinfo
 
 link_vector = ['https://docs.celeryq.dev']
 # TODO: Celery is missing plugin test
@@ -30,6 +33,15 @@ support_matrix = {
 note = """The celery server running with "celery -A ..." should be run with the HTTP protocol
 as it uses multiprocessing by default which is not compatible with the gRPC protocol implementation
 in SkyWalking currently. Celery clients can use whatever protocol they want."""
+
+
+def get_safe_broker(broker_url):
+    if not broker_url:
+        return broker_url
+
+    # failover brokers are a list or separated by `;`, each one has its own userinfo
+    urls = re.split(r';(?=\s*[\w+.-]+://)', broker_url) if isinstance(broker_url, str) else broker_url
+    return ';'.join(sw_strip_userinfo(url) for url in urls)
 
 
 def install():
@@ -55,7 +67,7 @@ def install():
         with get_context().new_exit_span(op=op, peer=peer, component=Component.Celery) as span:
             span.layer = Layer.MQ
 
-            span.tag(TagMqBroker(broker_url))
+            span.tag(TagMqBroker(get_safe_broker(broker_url)))
             # span.tag(TagMqTopic(exchange))
             # span.tag(TagMqQueue(queue))
 
@@ -105,7 +117,7 @@ def install():
                 span.layer = Layer.MQ
                 span.component = Component.Celery
 
-                span.tag(TagMqBroker(task.app.conf['broker_url']))
+                span.tag(TagMqBroker(get_safe_broker(task.app.conf['broker_url'])))
                 # span.tag(TagMqTopic(exchange))
                 # span.tag(TagMqQueue(queue))
 
