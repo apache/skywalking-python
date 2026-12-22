@@ -113,6 +113,13 @@ test: env
 package: clean gen
 	poetry build
 
+.PHONY: check-package
+# install the wheel in a clean environment as users do, `-I` keeps the source tree out of the import path
+check-package: package
+	python3 -m venv build/venv
+	build/venv/bin/pip install dist/*.whl
+	build/venv/bin/python -I -c "from skywalking import agent"
+
 .PHONY: upload-test
 upload-test: package
 	poetry run twine upload --repository-url https://test.pypi.org/legacy/ dist/*

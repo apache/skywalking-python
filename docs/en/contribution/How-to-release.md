@@ -5,7 +5,8 @@ This documentation guides the release manager to release the SkyWalking Python i
 ## Prerequisites
 
 1. Close (if finished, or move to next milestone otherwise) all issues in the current milestone from [skywalking-python](https://github.com/apache/skywalking-python/milestones) and [skywalking](https://github.com/apache/skywalking/milestones), create a new milestone if needed.
-2. Update CHANGELOG.md and `version` in `pyproject.toml`.
+2. Update `version` in `pyproject.toml`, the PyPI package takes its version from there.
+3. Run `make check-package`, it builds the wheel, installs it in a clean environment and imports the agent.
 
 ## Add your GPG public key to Apache SVN
 
