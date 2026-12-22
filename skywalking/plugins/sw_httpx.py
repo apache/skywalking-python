@@ -19,6 +19,7 @@ from skywalking import Layer, Component, config
 from skywalking.trace.context import get_context, NoopContext
 from skywalking.trace.span import NoopSpan
 from skywalking.trace.tags import TagHttpMethod, TagHttpURL, TagHttpStatusCode
+from skywalking.utils.filter import sw_strip_userinfo
 
 link_vector = ['https://www.python-httpx.org/']
 support_matrix = {
@@ -55,9 +56,7 @@ def install():
                 request.headers[item.key] = item.val
 
             span.tag(TagHttpMethod(request.method.upper()))
-            url_safe = str(url_object).replace(url_object.username, '').replace(url_object.password, '')
-
-            span.tag(TagHttpURL(url_safe))
+            span.tag(TagHttpURL(sw_strip_userinfo(str(url_object))))
 
             res = await _async_send(self, request, stream=stream, auth=auth, follow_redirects=follow_redirects)
 
@@ -87,9 +86,7 @@ def install():
                 request.headers[item.key] = item.val
 
             span.tag(TagHttpMethod(request.method.upper()))
-            url_safe = str(url_object).replace(url_object.username, '').replace(url_object.password, '')
-
-            span.tag(TagHttpURL(url_safe))
+            span.tag(TagHttpURL(sw_strip_userinfo(str(url_object))))
 
             res = _send(self, request, stream=stream, auth=auth, follow_redirects=follow_redirects)
 
