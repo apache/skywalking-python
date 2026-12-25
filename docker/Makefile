@@ -45,16 +45,8 @@ push-py3.12-slim: BASE_PYTHON_IMAGE = python:3.12-slim
 push-py3.13-slim: BASE_PYTHON_IMAGE = python:3.13-slim
 push-py3.14-slim: BASE_PYTHON_IMAGE = python:3.14-slim
 
-push-py3.10: BUILDER_PYTHON_IMAGE = python:3.10
-push-py3.11: BUILDER_PYTHON_IMAGE = python:3.11
-push-py3.12: BUILDER_PYTHON_IMAGE = python:3.12
-push-py3.13: BUILDER_PYTHON_IMAGE = python:3.13
-push-py3.14: BUILDER_PYTHON_IMAGE = python:3.14
-push-py3.10-slim: BUILDER_PYTHON_IMAGE = python:3.10
-push-py3.11-slim: BUILDER_PYTHON_IMAGE = python:3.11
-push-py3.12-slim: BUILDER_PYTHON_IMAGE = python:3.12
-push-py3.13-slim: BUILDER_PYTHON_IMAGE = python:3.13
-push-py3.14-slim: BUILDER_PYTHON_IMAGE = python:3.14
+# The full variant of the base image, it has the tools to build the wheels
+BUILDER_PYTHON_IMAGE = $(BASE_PYTHON_IMAGE:%-slim=%)
 
 PUSH_TARGETS := $(TARGETS:%=push-%)
 
@@ -69,16 +61,17 @@ $(TARGETS):
 		$(D) build $(SW_BUILD_ARGS) \
 				-f docker/Dockerfile \
 				--build-arg BASE_PYTHON_IMAGE=$(BASE_PYTHON_IMAGE) \
+				--build-arg BUILDER_PYTHON_IMAGE=$(BUILDER_PYTHON_IMAGE) \
 				--build-arg SW_PYTHON_AGENT_PROTOCOL=$$p \
-				--build-arg SW_PYTHON_AGENT_VERSION=${AGENT_VERSION} \
 				-t $(HUB)/$(PROJECT):${AGENT_VERSION}-$$p-$@ \
-				. ; \
+				. || exit 1; \
 	done
 
 
 $(PUSH_TARGETS):
 	$(eval version := $(subst push-,,$@))
 	docker buildx create --driver docker-container --name skywalking_python_main_$(version) > /dev/null 2>&1 || true;
+	trap 'docker buildx rm skywalking_python_main_$(version) || true' EXIT; \
 	cd ..; \
 	for p in $(P); do \
 		$(D) buildx build $(SW_BUILD_ARGS) \
@@ -88,8 +81,6 @@ $(PUSH_TARGETS):
 				--build-arg BASE_PYTHON_IMAGE=$(BASE_PYTHON_IMAGE) \
 				--build-arg BUILDER_PYTHON_IMAGE=$(BUILDER_PYTHON_IMAGE) \
 				--build-arg SW_PYTHON_AGENT_PROTOCOL=$$p \
-				--build-arg SW_PYTHON_AGENT_VERSION=${AGENT_VERSION} \
 				-t $(HUB)/$(PROJECT):${AGENT_VERSION}-$$p-${version} \
-				. ; \
+				. || exit 1; \
 	done
-	docker buildx rm skywalking_python_main_$(version) || true;
