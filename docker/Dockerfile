@@ -27,9 +27,14 @@ RUN make -C /tmp package
 RUN pip wheel "psutil<=5.9.5" -w /tmp/dist/
 
 FROM base AS final
+# grpc, http or kafka
+ARG SW_PYTHON_AGENT_PROTOCOL=grpc
 COPY --from=builder /tmp/dist/*.whl /tmp/
 RUN pip install --upgrade pip
-RUN pip install /tmp/psutil*.whl /tmp/apache_skywalking*.whl
+# The extra has the library of the protocol. There is no grpc extra, as grpc is always installed, pip only prints a warning
+RUN pip install /tmp/psutil*.whl "$(ls /tmp/apache_skywalking*.whl)[${SW_PYTHON_AGENT_PROTOCOL}]"
 RUN rm /tmp/apache_skywalking*.whl /tmp/psutil*.whl
+# Fail the build when the image can't load its protocol
+RUN python -c "import skywalking.agent.protocol.${SW_PYTHON_AGENT_PROTOCOL}"
 # So that the agent can be auto-started when container is started
 ENTRYPOINT ["sw-python"]

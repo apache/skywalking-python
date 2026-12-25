@@ -90,6 +90,21 @@ jobs:
           make poetry
           make check-package
 
+  image-check:
+    # build the released images of one Python version, the build fails when an image can't load its protocol
+    name: Check Images
+    needs: license-and-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source codes
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build images
+        run: make -C docker py3.14-slim AGENT_VERSION=ci
+
   changes:
     # Check if any file related to Agent/ CI behavior is changed
     # set outputs for other jobs to access for if conditions
@@ -378,7 +393,7 @@ jobs:
     timeout-minutes: 60
     # wait upon them regardless of success or skipped or failure
     if: ${{ always() }}
-    needs: [ license-and-lint, changes, plugin-and-unit-tests, plugin-doc-check, package-check, e2e-tests, e2e-failover ]
+    needs: [ license-and-lint, changes, plugin-and-unit-tests, plugin-doc-check, package-check, image-check, e2e-tests, e2e-failover ]
     steps:
       - name: Merge Requirement
         # check license, lint, plugin and e2e tests, then naturally exits 0
@@ -390,9 +405,11 @@ jobs:
           e2eFailoverResults=${{ needs.e2e-failover.result }};
           docCheckResults=${{ needs.plugin-doc-check.result }};
           packageCheckResults=${{ needs.package-check.result }};
+          imageCheckResults=${{ needs.image-check.result }};
           [[ ${lintResults} == 'success' ]] || exit 2;
           [[ ${docCheckResults} == 'success' ]] || exit 3;
           [[ ${packageCheckResults} == 'success' ]] || exit 7;
+          [[ ${imageCheckResults} == 'success' ]] || exit 8;
           [[ ${pluginResults} == 'success' ]] || [[ ${execute} != 'true' && ${pluginResults} == 'skipped' ]] || exit 4;
           [[ ${e2eResults} == 'success' ]] || [[ ${execute} != 'true' && ${e2eResults} == 'skipped' ]] || exit 5;
           [[ ${e2eFailoverResults} == 'success' ]] || [[ ${execute} != 'true' && ${e2eFailoverResults} == 'skipped' ]] || exit 6;

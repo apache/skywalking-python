@@ -6,7 +6,7 @@ This documentation shows the way to build and push the SkyWalking Python images 
 
 ## How to build manually
 
-Before building the latest release of images, make sure an official release is pushed to PyPI where the dockerfile will depend on.
+The images are built from the source tree, so check out the release tag with its submodules first.
 
 ## Images
 
@@ -37,10 +37,10 @@ make
 ```
 
 ## How to publish images
-After a SkyWalking Apache release for the Python agent and wheels have been pushed to PyPI:
+After a SkyWalking Apache release for the Python agent:
 
 
-1. Build images from the project root, this step pulls agent wheel from PyPI and installs it:
+1. Build images from the project root, this step builds the agent wheel from the source and installs it:
     
     ```shell
     export AGENT_VERSION=<version>
