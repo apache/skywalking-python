@@ -15,32 +15,24 @@
 # limitations under the License.
 #
 
-from itertools import chain
-from typing import Iterable, Tuple
+from typing import Callable, Iterable, Tuple
 
 
-def sw_many_parameters(vars_list: Iterable, max_len: int) -> Tuple[str, Iterable]:
+def sw_many_parameters(vars_list: Iterable, max_len: int) -> Tuple[Iterable, Callable[[], str]]:
     """
-    Returns the parameters of an `executemany` as text, cut at `max_len`, and the rows to pass on to the driver.
+    Returns the rows to pass on to the driver, and a function for the text of the ones it has read, cut at `max_len`.
 
-    The rows may come from a generator, which gives each of them only once. So the driver must get the returned
-    rows, where the ones read here are put back in front of the rest.
+    Each row is read only when the driver asks for it, since a generator may reuse one object for all rows.
     """
-    rows = iter(vars_list)
-    read = []
-    total_len = 0
     text_list = []
 
-    for vars in rows:
-        read.append(vars)
-        text = f"[{','.join(str(v) for v in vars)}]"
-        total_len += len(text)
+    def read():
+        total_len = 0
+        for row in vars_list:
+            if total_len <= max_len:
+                text = f"[{','.join(str(v) for v in row)}]" if isinstance(row, Iterable) else str(row)
+                total_len += len(text)
+                text_list.append(text if total_len <= max_len else f'{text[:max_len - total_len]}...')
+            yield row
 
-        if total_len > max_len:
-            text_list.append(f'{text[:max_len - total_len]}...')
-
-            break
-
-        text_list.append(text)
-
-    return f"[{','.join(text_list)}]", chain(read, rows)
+    return read(), lambda: f"[{','.join(text_list)}]"

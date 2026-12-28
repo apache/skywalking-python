@@ -37,7 +37,8 @@ class FakeCursor:
         self.rows = [vars]
 
     def executemany(self, query, vars_list):
-        self.rows = list(vars_list)
+        # the drivers encode each row when they draw it, so a copy is what they would send
+        self.rows = [tuple(row) for row in vars_list]
 
 
 class FakeAsyncCursor(FakeCursor):
@@ -78,6 +79,13 @@ def fake_modules():
     }
 
 
+def reused_row(count):
+    row = [0]
+    for i in range(count):
+        row[0] = i
+        yield row
+
+
 def run_sync(module, method, *args):
     cursor = sys.modules[module].connect().cursor()
     getattr(cursor, method)(*args)
@@ -90,25 +98,31 @@ async def run_async(module, method, *args):
     return cursor
 
 
+DRIVERS = (('psycopg', False), ('psycopg', True), ('psycopg2', False))
+
+
 class TestPostgreSQLPlugins(unittest.TestCase):
+    @staticmethod
+    def run_plugin(module, is_async, method, make_args, max_length, segments):
+        with mock.patch('skywalking.trace.context.agent') as agent, \
+                mock.patch.dict(sys.modules, fake_modules()), \
+                mock.patch.object(config, 'plugin_sql_parameters_max_length', max_length), \
+                mock.patch.object(sampling, 'sampling_service', None):
+            agent.is_segment_queue_full.return_value = False
+            agent.archive_segment.side_effect = segments.append
+            sw_psycopg.install()
+            sw_psycopg2.install()
+            if is_async:
+                return asyncio.run(run_async(module, method, *make_args()))
+            return run_sync(module, method, *make_args())
+
     def run_all(self, method, make_args, max_length=0):
         # returns the exit span and the rows which reached the driver, for each of the drivers
         results = []
-        for module, is_async in (('psycopg', False), ('psycopg', True), ('psycopg2', False)):
-            segments = []
-            with self.subTest(module=module, is_async=is_async, method=method, max_length=max_length), \
-                    mock.patch('skywalking.trace.context.agent') as agent, \
-                    mock.patch.dict(sys.modules, fake_modules()), \
-                    mock.patch.object(config, 'plugin_sql_parameters_max_length', max_length), \
-                    mock.patch.object(sampling, 'sampling_service', None):
-                agent.is_segment_queue_full.return_value = False
-                agent.archive_segment.side_effect = segments.append
-                sw_psycopg.install()
-                sw_psycopg2.install()
-                if is_async:
-                    cursor = asyncio.run(run_async(module, method, *make_args()))
-                else:
-                    cursor = run_sync(module, method, *make_args())
+        for module, is_async in DRIVERS:
+            with self.subTest(module=module, is_async=is_async, method=method, max_length=max_length):
+                segments = []
+                cursor = self.run_plugin(module, is_async, method, make_args, max_length, segments)
                 results.append((segments[0].spans[0], cursor.rows))
 
         self.assertEqual(len(results), 3)
@@ -134,18 +148,48 @@ class TestPostgreSQLPlugins(unittest.TestCase):
                         self.assertEqual(span.tags['db.sql.parameters'][0].val, text)
 
 
+    def test_executemany_with_a_reused_row(self):
+        for span, rows in self.run_all('executemany', lambda: (SQL, reused_row(5)), 40):
+            self.assertEqual(rows, [(0,), (1,), (2,), (3,), (4,)])
+            self.assertEqual(span.tags['db.sql.parameters'][0].val, '[[0],[1],[2],[3],[4]]')
+
+    def test_failed_executemany_keeps_the_parameters(self):
+        def failing_rows():
+            yield (0,)
+            raise ValueError
+
+        def run():
+            with self.assertRaises(ValueError):
+                self.run_plugin(module, is_async, 'executemany', lambda: (SQL, failing_rows()), 40, segments)
+
+        for module, is_async in DRIVERS:
+            with self.subTest(module=module, is_async=is_async):
+                segments = []
+                run()
+                self.assertEqual(segments[0].spans[0].tags['db.sql.parameters'][0].val, '[[0]]')
+
+
 class TestManyParameters(unittest.TestCase):
-    def test_reads_no_more_than_needed(self):
+    def test_reads_a_row_only_when_asked(self):
         source = iter([(i,) for i in range(20)])
-        text, rows = sw_many_parameters(source, 8)
-        self.assertEqual(text, '[[0],[1],[2...]')
-        self.assertEqual(next(source), (3,))
-        self.assertEqual(list(rows), [(0,), (1,), (2,)] + [(i,) for i in range(4, 20)])
+        rows, text = sw_many_parameters(source, 8)
+        self.assertEqual(text(), '[]')
+        self.assertEqual(next(rows), (0,))
+        self.assertEqual(text(), '[[0]]')
+        self.assertEqual(next(source), (1,))
+        self.assertEqual(list(rows), [(i,) for i in range(2, 20)])
+        self.assertEqual(text(), '[[0],[2],[3...]')
 
     def test_no_rows(self):
-        text, rows = sw_many_parameters([], 8)
-        self.assertEqual(text, '[]')
+        rows, text = sw_many_parameters([], 8)
         self.assertEqual(list(rows), [])
+        self.assertEqual(text(), '[]')
+
+    def test_row_which_is_not_a_sequence(self):
+        # the driver is the one to refuse it
+        rows, text = sw_many_parameters([1, 2], 8)
+        self.assertEqual(list(rows), [1, 2])
+        self.assertEqual(text(), '[1,2]')
 
 
 if __name__ == '__main__':

@@ -76,11 +76,14 @@ def install():
                 span.tag(TagDbInstance(info.dbname))
                 span.tag(TagDbStatement(query))
 
-                if config.plugin_sql_parameters_max_length:
-                    text, vars_list = sw_many_parameters(vars_list, config.plugin_sql_parameters_max_length)
-                    span.tag(TagDbSqlParameters(text))
+                if not config.plugin_sql_parameters_max_length:
+                    return self._self_cur.executemany(query, vars_list)
 
-                return self._self_cur.executemany(query, vars_list)
+                vars_list, text = sw_many_parameters(vars_list, config.plugin_sql_parameters_max_length)
+                try:
+                    return self._self_cur.executemany(query, vars_list)
+                finally:
+                    span.tag(TagDbSqlParameters(text()))
 
         def callproc(self, procname, parameters=None):
             info = self.connection.info
