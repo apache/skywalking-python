@@ -18,11 +18,12 @@
 from skywalking import Layer, Component, config
 from skywalking.trace.context import get_context
 from skywalking.trace.tags import TagDbType, TagDbInstance, TagDbStatement, TagDbSqlParameters
+from skywalking.utils.sql import sw_many_parameters
 
 link_vector = ['https://github.com/MagicStack/asyncpg']
 support_matrix = {
     'asyncpg': {
-        '>=3.7': ['0.25.0'],
+        '>=3.10': ['0.31.0', '0.32.0'],
     }
 }
 note = """"""
@@ -34,10 +35,11 @@ def install():
 
     def _sw_init(self, *args, **kwargs):
         _init(self, *args, **kwargs)
-        self._protocol._addr = f'{self._addr[0]}:{self._addr[1]}'
+        # the address is the path of the socket file for a Unix socket, else a tuple of host and port
+        self._protocol._addr = self._addr if isinstance(self._addr, str) else f'{self._addr[0]}:{self._addr[1]}'
         self._protocol._database = self._params.database
 
-    async def __bind(proto, query, params, future, is_many=False):
+    async def __bind(proto, query, args, call, is_many=False):
         peer = getattr(proto, '_addr', '<unavailable>')  # just in case
 
         with get_context().new_exit_span(op='PostgreSQL/AsyncPG/bind', peer=peer,
@@ -48,9 +50,9 @@ def install():
             span.tag(TagDbInstance(getattr(proto, '_database', '<unavailable>')))
             span.tag(TagDbStatement(query))
 
-            if config.plugin_sql_parameters_max_length and params is not None:
+            if config.plugin_sql_parameters_max_length and args is not None:
                 if not is_many:
-                    text = ','.join(str(v) for v in params)
+                    text = ','.join(str(v) for v in args)
 
                     if len(text) > config.plugin_sql_parameters_max_length:
                         text = f'{text[:config.plugin_sql_parameters_max_length]}...'
@@ -58,36 +60,28 @@ def install():
                     span.tag(TagDbSqlParameters(f'[{text}]'))
 
                 else:
-                    max_len = config.plugin_sql_parameters_max_length
-                    total_len = 0
-                    text_list = []
+                    args, text = sw_many_parameters(args, config.plugin_sql_parameters_max_length)
+                    try:
+                        return await call(args)
+                    finally:
+                        span.tag(TagDbSqlParameters(text()))
 
-                    for _params in params:
-                        text = f"[{','.join(str(v) for v in _params)}]"
-                        total_len += len(text)
+            return await call(args)
 
-                        if total_len > max_len:
-                            text_list.append(f'{text[:max_len - total_len]}...')
+    # asyncpg passes `state` and `args` by keyword since 0.29, so they need the same names here as in its `Protocol`
 
-                            break
+    async def _sw_bind(proto, state, args, *rest, **kwargs):
+        return await __bind(proto, state.query, args, lambda args: _bind(proto, state, args, *rest, **kwargs))
 
-                        text_list.append(text)
+    async def _sw_bind_execute(proto, state, args, *rest, **kwargs):
+        return await __bind(proto, state.query, args, lambda args: _bind_execute(proto, state, args, *rest, **kwargs))
 
-                    span.tag(TagDbSqlParameters(f"[{','.join(text_list)}]"))
+    async def _sw_bind_execute_many(proto, state, args, *rest, **kwargs):
+        return await __bind(proto, state.query, args,
+                            lambda args: _bind_execute_many(proto, state, args, *rest, **kwargs), True)
 
-            return await future
-
-    async def _sw_bind(proto, stmt, params, *args, **kwargs):
-        return await __bind(proto, stmt.query, params, _bind(proto, stmt, params, *args, **kwargs))
-
-    async def _sw_bind_execute(proto, stmt, params, *args, **kwargs):
-        return await __bind(proto, stmt.query, params, _bind_execute(proto, stmt, params, *args, **kwargs))
-
-    async def _sw_bind_execute_many(proto, stmt, params, *args, **kwargs):
-        return await __bind(proto, stmt.query, params, _bind_execute_many(proto, stmt, params, *args, **kwargs), True)
-
-    async def _sw_query(proto, query, *args, **kwargs):
-        return await __bind(proto, query, (), _query(proto, query, *args, **kwargs))
+    async def _sw_query(proto, query, *rest, **kwargs):
+        return await __bind(proto, query, (), lambda _: _query(proto, query, *rest, **kwargs))
 
     # async def _sw_execute(proto, stmt, *args, **kwargs):  # these may be useful in the future, left here for documentation purposes
     # async def _sw_prepare(*args, **kwargs):
@@ -107,16 +101,3 @@ def install():
     Protocol.query = _sw_query
     # Protocol.execute = _sw_execute
     # Protocol.prepare = _sw_prepare
-
-
-# Example code for someone who might want to make tests:
-#
-# async def conncetAsycPg():
-#     power=3
-#     con = await asyncpg.connect(user='user',password='cv9493a32',database="db" , host='localhost')
-#     await con.fetchval('SELECT 2 ^ $1', power)
-#     types = await con.fetch('SELECT * FROM pg_type')
-#     async with con.transaction():
-#         async for record in con.cursor('SELECT generate_series(0, 100)'):
-#             print(record)
-#     await con.close()
