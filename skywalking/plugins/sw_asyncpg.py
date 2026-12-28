@@ -60,8 +60,11 @@ def install():
                     span.tag(TagDbSqlParameters(f'[{text}]'))
 
                 else:
-                    text, args = sw_many_parameters(args, config.plugin_sql_parameters_max_length)
-                    span.tag(TagDbSqlParameters(text))
+                    args, text = sw_many_parameters(args, config.plugin_sql_parameters_max_length)
+                    try:
+                        return await call(args)
+                    finally:
+                        span.tag(TagDbSqlParameters(text()))
 
             return await call(args)
 

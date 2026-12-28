@@ -38,7 +38,8 @@ def fake_modules():
             return args
 
         async def bind_execute_many(self, state, args, portal_name, timeout, return_rows=False):
-            return list(args)
+            # asyncpg encodes each row when it draws it, so a copy is what it would send
+            return [tuple(row) for row in args]
 
         async def query(self, query, timeout):
             return query
@@ -57,9 +58,9 @@ def fake_modules():
 
 
 class TestAsyncPGPlugin(unittest.TestCase):
-    def run_plugin(self, method, *args, addr=('localhost', 5432), max_length=0, **kwargs):
+    def run_plugin(self, method, *args, addr=('localhost', 5432), max_length=0, segments=None, **kwargs):
         # returns the exit span and what reached the driver
-        segments = []
+        segments = [] if segments is None else segments
         with mock.patch('skywalking.trace.context.agent') as agent, \
                 mock.patch.dict(sys.modules, fake_modules()), \
                 mock.patch.object(config, 'plugin_sql_parameters_max_length', max_length), \
@@ -108,6 +109,29 @@ class TestAsyncPGPlugin(unittest.TestCase):
                 _, result = self.run_plugin('bind_execute_many', STATE, (row for row in expected), '', None,
                                             max_length=max_length)
                 self.assertEqual(result, expected)
+
+    def test_executemany_with_a_reused_row(self):
+        def rows():
+            row = [0]
+            for i in range(5):
+                row[0] = i
+                yield row
+
+        for max_length in (0, 8, 40):
+            with self.subTest(max_length=max_length):
+                span, result = self.run_plugin('bind_execute_many', STATE, rows(), '', None, max_length=max_length)
+                self.assertEqual(result, [(0,), (1,), (2,), (3,), (4,)])
+        self.assertEqual(span.tags['db.sql.parameters'][0].val, '[[0],[1],[2],[3],[4]]')
+
+    def test_failed_executemany_keeps_the_parameters(self):
+        def failing_rows():
+            yield (0,)
+            raise ValueError
+
+        segments = []
+        with self.assertRaises(ValueError):
+            self.run_plugin('bind_execute_many', STATE, failing_rows(), '', None, max_length=40, segments=segments)
+        self.assertEqual(segments[0].spans[0].tags['db.sql.parameters'][0].val, '[[0]]')
 
     def test_sql_parameters(self):
         span, _ = self.run_plugin('bind_execute', STATE, ('a', 1), '', 0, False, None, max_length=512)
