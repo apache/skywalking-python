@@ -34,7 +34,7 @@ def install():
     from aiohttp import ClientSession
     from aiohttp.web_protocol import RequestHandler
     from aiohttp.web_request import BaseRequest
-    from multidict import CIMultiDict, MultiDict, MultiDictProxy
+    from multidict import CIMultiDict
     from yarl import URL
 
     _request = ClientSession._request
@@ -59,14 +59,11 @@ def install():
             carrier = span.inject()
             headers = kwargs.get('headers')
 
-            if headers is None:
-                headers = kwargs['headers'] = CIMultiDict()
-            elif not isinstance(headers, (MultiDictProxy, MultiDict)):
-                headers = CIMultiDict(headers)
-                kwargs['headers'] = headers
+            headers = CIMultiDict() if headers is None else CIMultiDict(headers)
+            kwargs['headers'] = headers
 
             for item in carrier:
-                headers.add(item.key, item.val)
+                headers[item.key] = item.val
 
             res = await _request(self, method, str_or_url, **kwargs)
 
