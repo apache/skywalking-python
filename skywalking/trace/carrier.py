@@ -20,6 +20,18 @@ from typing import List
 from skywalking import config
 from skywalking.utils.lang import b64encode, b64decode
 
+# SegmentReference.parentSpanId in Tracing.proto is a signed 32-bit integer (int32).
+_MAX_SPAN_ID = 2**31 - 1
+
+
+def _is_valid_span_id(span_id) -> bool:
+    if not isinstance(span_id, str) or not span_id.isascii() or not span_id.isdigit():
+        return False
+    try:
+        return int(span_id) <= _MAX_SPAN_ID
+    except ValueError:
+        return False
+
 
 class CarrierItem(object):
     def __init__(self, key: str = '', val: str = ''):
@@ -78,33 +90,49 @@ class Carrier(CarrierItem):
     @val.setter
     def val(self, val: str):
         self.__val = val
-        if not val:
+        self.trace_id = ''
+        self.segment_id = ''
+        self.span_id = ''
+        self.service = ''
+        self.service_instance = ''
+        self.endpoint = ''
+        self.client_address = ''
+        if not val or not isinstance(val, str):
             return
         parts = val.split('-')
-        if len(parts) != 8:
+        if len(parts) != 8 or not _is_valid_span_id(parts[3]):
             return
-        self.trace_id = b64decode(parts[1])
-        self.segment_id = b64decode(parts[2])
+        try:
+            trace_id = b64decode(parts[1])
+            segment_id = b64decode(parts[2])
+            service = b64decode(parts[4])
+            service_instance = b64decode(parts[5])
+            endpoint = b64decode(parts[6])
+            client_address = b64decode(parts[7])
+        except ValueError:  # binascii.Error, UnicodeDecodeError, or non-ASCII base64 input
+            return
+        self.trace_id = trace_id
+        self.segment_id = segment_id
         self.span_id = parts[3]
-        self.service = b64decode(parts[4])
-        self.service_instance = b64decode(parts[5])
-        self.endpoint = b64decode(parts[6])
-        self.client_address = b64decode(parts[7])
+        self.service = service
+        self.service_instance = service_instance
+        self.endpoint = endpoint
+        self.client_address = client_address
 
     @property
     def is_valid(self):
         # type: () -> bool
-        return len(self.trace_id) > 0 and \
-               len(self.segment_id) > 0 and \
-               len(self.service) > 0 and \
-               len(self.service_instance) > 0 and \
-               len(self.endpoint) > 0 and \
-               len(self.client_address) > 0 and \
-               self.span_id.isnumeric()
+        return bool(self.trace_id) and \
+               bool(self.segment_id) and \
+               bool(self.service) and \
+               bool(self.service_instance) and \
+               bool(self.endpoint) and \
+               bool(self.client_address) and \
+               _is_valid_span_id(self.span_id)
 
     @property
     def is_suppressed(self):  # if is invalid from previous set, ignored or suppressed status propagation downstream
-        return self.__val and not self.is_valid
+        return bool(self.__val and not self.is_valid)
 
     def __iter__(self):
         self.__iter_index = 0
@@ -136,7 +164,8 @@ class SW8CorrelationCarrier(CarrierItem):
     @val.setter
     def val(self, val: str):
         self.__val = val
-        if not val:
+        self.correlation = {}
+        if not val or not isinstance(val, str):
             return
         for per in val.split(','):
             if len(self.correlation) > config.correlation_element_max_number:
@@ -144,4 +173,9 @@ class SW8CorrelationCarrier(CarrierItem):
             parts = per.split(':')
             if len(parts) != 2:
                 continue
-            self.correlation[b64decode(parts[0])] = b64decode(parts[1])
+            try:
+                key = b64decode(parts[0])
+                value = b64decode(parts[1])
+            except ValueError:  # binascii.Error, UnicodeDecodeError, or non-ASCII base64 input
+                continue
+            self.correlation[key] = value
